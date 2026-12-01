@@ -163,7 +163,7 @@ public class MultipageCellLayout extends CellLayout {
                     (CellLayoutLayoutParams) workspaceItem.getLayoutParams();
             ((Reorderable) workspaceItem).getTranslateDelegate().setTranslation(
                     MultiTranslateDelegate.INDEX_CELLAYOUT_MULTIPAGE_SPACING,
-                    getMarginForGivenCellParams(params),
+                    getPanelOffsetX(params.getCellX()),
                     0
             );
 
@@ -171,9 +171,9 @@ public class MultipageCellLayout extends CellLayout {
     }
 
     @Override
-    protected float getMarginForGivenCellParams(CellLayoutLayoutParams params) {
+    protected float getPanelOffsetX(int cellX) {
         float margin = mSpaceBetweenCellLayoutsPx * mSpringLoadedProgress;
-        return params.getCellX() >= mCountX / 2 ? margin : -margin;
+        return cellX >= mCountX / 2 ? margin : -margin;
     }
 
     @Override

@@ -2723,7 +2723,6 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
         }
     }
 
-    /** LC-Note: isDragWidget() being unused is intended to make placing widget on dock possible */
     private boolean isDragWidget(DragObject d) {
         return (d.dragInfo instanceof LauncherAppWidgetInfo ||
                 d.dragInfo instanceof PendingAddWidgetInfo);
@@ -2767,8 +2766,8 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                 cleanupReorder(true);
                 mDragTargetLayout.mPreviousSolution = null;
                 mDragTargetLayout.revertTempState();
-                mDragTargetLayout.visualizeDropLocation(subgrid.x(), subgrid.y(), 1, 1,
-                        subgrid.halfX(), subgrid.halfY(), d);
+                mDragTargetLayout.visualizeDropLocation(subgrid.x(), subgrid.y(),
+                        item.spanX, item.spanY, subgrid.halfX(), subgrid.halfY(), d);
                 return;
             }
 
@@ -3146,7 +3145,15 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
 
             final ItemInfo item = d.dragInfo;
             boolean updateWidgetSize = false;
-            if (findNearestVacantCell) {
+            CellLayout.SubgridPosition subgrid = touchXY == null
+                    ? null : findSubgridDrop(cellLayout, d, null);
+            pendingInfo.cellXHalf = subgrid != null && subgrid.halfX();
+            pendingInfo.cellYHalf = subgrid != null && subgrid.halfY();
+            if (subgrid != null) {
+                cellLayout.revertTempState();
+                mTargetCell[0] = subgrid.x();
+                mTargetCell[1] = subgrid.y();
+            } else if (findNearestVacantCell) {
                 int minSpanX = item.spanX;
                 int minSpanY = item.spanY;
                 if (item.minSpanX > 0 && item.minSpanY > 0) {
@@ -3165,6 +3172,7 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                 item.spanY = resultSpan[1];
             }
 
+            final int[] targetCell = mTargetCell.clone();
             Runnable onAnimationCompleteRunnable = new Runnable() {
                 @Override
                 public void run() {
@@ -3175,7 +3183,7 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
 
                     // When dragging and dropping from customization tray, we deal with creating
                     // widgets/shortcuts/folders in a slightly different way
-                    mLauncher.addPendingItem(pendingInfo, container, screenId, mTargetCell,
+                    mLauncher.addPendingItem(pendingInfo, container, screenId, targetCell,
                             item.spanX, item.spanY);
                     mStatsLogManager.logger().withItemInfo(d.dragInfo)
                             .withInstanceId(d.logInstanceId)
@@ -3296,7 +3304,9 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
         int spanX = info.spanX;
         int spanY = info.spanY;
 
-        Rect r = estimateItemPosition(layout, targetCell[0], targetCell[1], spanX, spanY);
+        Rect r = new Rect();
+        layout.cellToRect(targetCell[0], targetCell[1], spanX, spanY, info.cellXHalf,
+                info.cellYHalf, r);
         if (info.itemType == LauncherSettings.Favorites.ITEM_TYPE_APPWIDGET) {
             DeviceProfile profile = mLauncher.getDeviceProfile();
             if (finalView instanceof NavigableAppWidgetHostView) {
@@ -3441,13 +3451,18 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
     @Nullable
     private CellLayout.SubgridPosition findSubgridDrop(CellLayout layout, DragObject drag,
             @Nullable View ignore) {
-        if (drag.dragInfo instanceof PendingAddItemInfo
+        if (mLauncher.getAccessibilityDelegate().isInAccessibleDrag()) return null;
+        ItemInfo info = drag.dragInfo;
+        boolean isWidget = isDragWidget(drag);
+        if (!isWidget && (info instanceof PendingAddItemInfo
                 || drag.originalDragInfo instanceof PendingAddItemInfo
-                || mLauncher.getAccessibilityDelegate().isInAccessibleDrag()) {
+                || info.spanX != 1 || info.spanY != 1 || drag.originalView == null
+                || drag.originalView.getViewType() != DraggableView.DRAGGABLE_ICON
+                || layout instanceof MultipageCellLayout)) {
             return null;
         }
         return layout.findSubgridDrop(mDragViewVisualCenter[0], mDragViewVisualCenter[1],
-                drag, ignore);
+                info.spanX, info.spanY, isWidget, ignore);
     }
 
     void setup(DragController dragController) {

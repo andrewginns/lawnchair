@@ -1499,6 +1499,8 @@ public class Launcher extends StatefulActivity<LauncherState>
                         appWidgetId, appWidgetInfo.provider, appWidgetInfo, hostView);
         launcherInfo.spanX = itemInfo.spanX;
         launcherInfo.spanY = itemInfo.spanY;
+        launcherInfo.cellXHalf = itemInfo.cellXHalf;
+        launcherInfo.cellYHalf = itemInfo.cellYHalf;
         launcherInfo.minSpanX = itemInfo.minSpanX;
         launcherInfo.minSpanY = itemInfo.minSpanY;
         launcherInfo.user = appWidgetInfo.getProfile();

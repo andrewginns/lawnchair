@@ -662,9 +662,8 @@ public class CellLayout extends ViewGroup {
                 if (alpha <= 0) continue;
                 CellLayoutLayoutParams params = mDragOutlines[i];
                 cellToRect(params.getCellX(), params.getCellY(), params.cellHSpan, params.cellVSpan,
-                        mTempOnDrawCellToRect);
+                        params.cellXHalf, params.cellYHalf, mTempOnDrawCellToRect);
                 mVisualizeGridRect.set(mTempOnDrawCellToRect);
-                mVisualizeGridRect.offset(subgridOffsetX(params), subgridOffsetY(params));
                 mVisualizeGridRect.inset(paddingX, paddingY);
 
                 mVisualizeGridPaint.setAlpha(255);
@@ -673,7 +672,7 @@ public class CellLayout extends ViewGroup {
                         Color.red(mGridColor), Color.green(mGridColor), Color.blue(mGridColor)));
 
                 canvas.save();
-                canvas.translate(getMarginForGivenCellParams(params), 0);
+                canvas.translate(getPanelOffsetX(params.getCellX()), 0);
                 canvas.drawRoundRect(mVisualizeGridRect, mGridVisualizationRoundingRadius,
                         mGridVisualizationRoundingRadius, mVisualizeGridPaint);
                 canvas.restore();
@@ -681,7 +680,7 @@ public class CellLayout extends ViewGroup {
         }
     }
 
-    protected float getMarginForGivenCellParams(CellLayoutLayoutParams params) {
+    protected float getPanelOffsetX(int cellX) {
         return 0;
     }
 
@@ -950,32 +949,43 @@ public class CellLayout extends ViewGroup {
     record SubgridPosition(int x, int y, boolean halfX, boolean halfY) { }
 
     @Nullable
-    SubgridPosition findSubgridDrop(float x, float y, DropTarget.DragObject drag, View ignore) {
-        if (mContainerType != WORKSPACE || this instanceof MultipageCellLayout
-                || mCellWidth <= 0 || mCellHeight <= 0
-                || drag.dragInfo.spanX != 1 || drag.dragInfo.spanY != 1
-                || drag.originalView == null
-                || drag.originalView.getViewType() != DRAGGABLE_ICON) {
-            return null;
+    SubgridPosition findSubgridDrop(float x, float y, int spanX, int spanY, boolean isWidget,
+            @Nullable View ignore) {
+        if (mContainerType != WORKSPACE || mCellWidth <= 0 || mCellHeight <= 0) return null;
+
+        // Each half of a two-panel layout is a separate persisted home screen.
+        int pageColumns = this instanceof MultipageCellLayout ? mCountX / 2 : mCountX;
+        if (spanX <= 0 || spanY <= 0 || spanX > pageColumns || spanY > mCountY) return null;
+        int firstColumn = pageColumns != mCountX && x >= getWidth() / 2f ? pageColumns : 0;
+        regionToCenterPoint(firstColumn, 0, spanX, spanY, mTmpPoint);
+        if (!isWidget) {
+            // An icon's drag center is the glyph above the label.
+            DeviceProfile dp = mActivity.getDeviceProfile();
+            int cellPaddingY = dp.cellYPaddingPx >= 0 ? dp.cellYPaddingPx
+                    : Math.max(0, (mCellHeight - mShortcutsAndWidgets.getCellContentHeight()) / 2);
+            mTmpPoint[1] += cellPaddingY + dp.iconSizePx / 2 - mCellHeight / 2;
         }
-        int pitchX = mCellWidth + mBorderSpace.x;
-        int pitchY = mCellHeight + mBorderSpace.y;
-        cellToCenterPoint(0, 0, mTmpPoint);
-        // The drag center is the center of the glyph, which sits above the label.
-        DeviceProfile dp = mActivity.getDeviceProfile();
-        int cellPaddingY = dp.cellYPaddingPx >= 0 ? dp.cellYPaddingPx
-                : Math.max(0, (mCellHeight - mShortcutsAndWidgets.getCellContentHeight()) / 2);
-        int iconY = mTmpPoint[1] - mCellHeight / 2 + cellPaddingY + dp.iconSizePx / 2;
-        int halfX = Math.round((x - mTmpPoint[0]) * 2 / pitchX);
-        int halfY = Math.round((y - iconY) * 2 / pitchY);
+        int halfX = Math.round((x - getPanelOffsetX(firstColumn) - mTmpPoint[0]) * 2
+                / (mCellWidth + mBorderSpace.x));
+        int halfY = Math.round((y - mTmpPoint[1]) * 2 / (mCellHeight + mBorderSpace.y));
+        int maxX = (pageColumns - spanX) * 2;
+        int maxY = (mCountY - spanY) * 2;
+        if (isWidget) {
+            // At an edge the other axis can still snap, even for full-width widgets.
+            halfX = Utilities.boundToRange(halfX, 0, maxX);
+            halfY = Utilities.boundToRange(halfY, 0, maxY);
+        }
+        if (halfX < 0 || halfX > maxX || halfY < 0 || halfY > maxY
+                || ((halfX | halfY) & 1) == 0) return null;
+        halfX += firstColumn * 2;
         if (mShortcutsAndWidgets.invertLayoutHorizontally()) {
-            halfX = (mCountX - 1) * 2 - halfX;
+            halfX = (mCountX - spanX) * 2 - halfX;
         }
-        if (halfX < 0 || halfY < 0 || halfX > (mCountX - 1) * 2
-                || halfY > (mCountY - 1) * 2 || ((halfX | halfY) & 1) == 0) {
+        boolean allowOverlap = isWidget && PreferenceCacheExtensionsKt.firstCached(
+                pref.getAllowWidgetOverlap());
+        if (hasPlacementCollision(halfX, halfY, spanX * 2, spanY * 2, ignore, allowOverlap)) {
             return null;
         }
-        if (hasPlacementCollision(halfX, halfY, 2, 2, ignore)) return null;
         return new SubgridPosition(halfX / 2, halfY / 2, (halfX & 1) != 0, (halfY & 1) != 0);
     }
 
@@ -987,16 +997,18 @@ public class CellLayout extends ViewGroup {
         return halfX < 0 || halfY < 0 || halfX + spanX > mCountX * 2
                 || halfY + spanY > mCountY * 2
                 || (!PreferenceCacheExtensionsKt.firstCached(pref.getAllowWidgetOverlap())
-                && hasPlacementCollision(halfX, halfY, spanX, spanY, null));
+                && hasPlacementCollision(halfX, halfY, spanX, spanY, null, false));
     }
 
     // Coordinates and spans here are measured in half cells, including for whole-cell items.
     private boolean hasPlacementCollision(int halfX, int halfY, int spanX, int spanY,
-            @Nullable View ignore) {
+            @Nullable View ignore, boolean allowOverlap) {
         for (int i = 0; i < mShortcutsAndWidgets.getChildCount(); i++) {
             View child = mShortcutsAndWidgets.getChildAt(i);
             if (child == ignore) continue;
             CellLayoutLayoutParams lp = (CellLayoutLayoutParams) child.getLayoutParams();
+            // Whole-cell reorder also protects items already on the subgrid.
+            if (allowOverlap && lp.canReorder && !lp.isOnSubgrid()) continue;
             int left = lp.getCellX() * 2 + (lp.cellXHalf ? 1 : 0);
             int top = lp.getCellY() * 2 + (lp.cellYHalf ? 1 : 0);
             if (halfX + spanX > left && halfX < left + lp.cellHSpan * 2
@@ -1007,13 +1019,22 @@ public class CellLayout extends ViewGroup {
         return false;
     }
 
-    private int subgridOffsetX(CellLayoutLayoutParams lp) {
-        return lp.cellXHalf ? Math.round((mCellWidth + mBorderSpace.x) / 2f)
+    void cellToRect(int cellX, int cellY, int spanX, int spanY, boolean halfX, boolean halfY,
+            Rect result) {
+        if (mContainerType == WORKSPACE && mShortcutsAndWidgets.invertLayoutHorizontally()) {
+            cellX = mCountX - spanX - cellX;
+        }
+        cellToRect(cellX, cellY, spanX, spanY, result);
+        result.offset(subgridOffsetX(halfX), subgridOffsetY(halfY));
+    }
+
+    private int subgridOffsetX(boolean halfX) {
+        return halfX ? Math.round((mCellWidth + mBorderSpace.x) / 2f)
                 * (mShortcutsAndWidgets.invertLayoutHorizontally() ? -1 : 1) : 0;
     }
 
-    private int subgridOffsetY(CellLayoutLayoutParams lp) {
-        return lp.cellYHalf ? Math.round((mCellHeight + mBorderSpace.y) / 2f) : 0;
+    private int subgridOffsetY(boolean halfY) {
+        return halfY ? Math.round((mCellHeight + mBorderSpace.y) / 2f) : 0;
     }
 
     @Nullable
@@ -1044,8 +1065,8 @@ public class CellLayout extends ViewGroup {
                 draggableChild.getWorkspaceVisualDragBounds(mTempRect);
                 mTempRect.offset(outPoint[0], outPoint[1]);
                 CellLayoutLayoutParams lp = (CellLayoutLayoutParams) child.getLayoutParams();
-                outPoint[0] = mTempRect.centerX() + subgridOffsetX(lp);
-                outPoint[1] = mTempRect.centerY() + subgridOffsetY(lp);
+                outPoint[0] = mTempRect.centerX() + subgridOffsetX(lp.cellXHalf);
+                outPoint[1] = mTempRect.centerY() + subgridOffsetY(lp.cellYHalf);
                 return;
             }
         }
@@ -2024,12 +2045,7 @@ public class CellLayout extends ViewGroup {
         if (isSubgridViewUnoccupied(view)) {
             mUnoccupiedSubgridView = null;
         }
-        if (view instanceof LauncherAppWidgetHostView
-                && view.getTag() instanceof LauncherAppWidgetInfo info) {
-            CellPos pos = mActivity.getCellPosMapper().mapModelToPresenter(info);
-            mOccupied.markCells(pos.cellX, pos.cellY, info.spanX, info.spanY, true);
-            return;
-        }
+        // A reparented widget already has its destination layout params before the model moves.
         if (view == null || view.getParent() != mShortcutsAndWidgets) return;
         CellLayoutLayoutParams
                 lp = (CellLayoutLayoutParams) view.getLayoutParams();
