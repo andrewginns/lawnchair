@@ -325,7 +325,8 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         mFastScroller.setPopupView(findViewById(R.id.fast_scroller_popup));
         mFastScroller.setVisibility(showFastScroller ? VISIBLE : INVISIBLE);
         mFastScrollLetterLayout = findViewById(R.id.scroll_letter_layout);
-        setClipChildren(false);
+        // Keep scrolling rows inside their viewport above the bottom search field.
+        setClipChildren(mSearchBarAtBottom);
 
         mSearchContainer = inflateSearchBar();
         if (mSearchBarAtBottom) {
