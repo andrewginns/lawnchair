@@ -335,9 +335,7 @@ class AllAppsSearchInput(context: Context, attrs: AttributeSet?) :
 
         hideSearchBar = prefs2.hideAppDrawerSearchBar.firstCached()
         if (hideSearchBar) {
-            // GONE so top margin/height do not reserve empty space above the app list.
             isGone = true
-            layoutParams.height = 0
         }
     }
 
@@ -516,7 +514,7 @@ class AllAppsSearchInput(context: Context, attrs: AttributeSet?) :
     override fun setInsets(insets: Rect) {
         (layoutParams as MarginLayoutParams).apply {
             topMargin = when {
-                hideSearchBar -> 0
+                hideSearchBar || (::appsView.isInitialized && appsView.isSearchBarAtBottom) -> 0
 
                 // Sheet mode already pads the container with status-bar insets; only clear the
                 // drag handle. Re-applying insets.top here created the large empty band under it.

@@ -71,6 +71,7 @@ import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.core.graphics.ColorUtils;
 import androidx.core.math.MathUtils;
 import androidx.core.util.Consumer;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.android.launcher3.DeviceProfile;
@@ -81,6 +82,7 @@ import com.android.launcher3.ExtendedEditText;
 import com.android.launcher3.Flags;
 import com.android.launcher3.Insettable;
 import com.android.launcher3.InsettableFrameLayout;
+import com.android.launcher3.Launcher;
 import com.android.launcher3.R;
 import com.android.launcher3.Utilities;
 import com.android.launcher3.allapps.BaseAllAppsAdapter.AdapterItem;
@@ -217,6 +219,7 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
 
     @Nullable private java.util.function.Consumer<Boolean> mCrossWindowBlurListener;
 
+    private final boolean mSearchBarAtBottom;
     private final PreferenceManager2 pref2;
     private final PreferenceManager pref;
 
@@ -238,6 +241,8 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         
         pref2 = PreferenceManager2.getInstance(mActivityContext);
         pref = PreferenceManager.getInstance(mActivityContext);
+        mSearchBarAtBottom = mActivityContext instanceof Launcher && !isAppDrawerSearchBarHidden()
+                && PreferenceCacheExtensionsKt.firstCached(pref2.getDrawerSearchBarAtBottom());
         
         mScrimColor = ColorTokens.AllAppsScrimColor.resolveColor(context);
         mHeaderThreshold = getResources().getDimensionPixelSize(
@@ -323,6 +328,12 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         setClipChildren(false);
 
         mSearchContainer = inflateSearchBar();
+        if (mSearchBarAtBottom) {
+            ((LayoutParams) mSearchContainer.getLayoutParams()).addRule(ALIGN_PARENT_BOTTOM);
+            ((LayoutParams) mHeader.getLayoutParams()).removeRule(BELOW);
+            layoutAboveSearchBar(mFastScroller);
+            layoutAboveSearchBar(mFastScrollLetterLayout);
+        }
         if (!isSearchBarFloating()) {
             // Add the search box above everything else in this container (if the flag is enabled,
             // it's added to drag layer in onAttach instead).
@@ -830,9 +841,13 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
 
         removeCustomRules(rvContainer);
         removeCustomRules(getSearchRecyclerView());
-        if (isAppDrawerSearchBarHidden()) {
+        if (isAppDrawerSearchBarHidden() || mSearchBarAtBottom) {
             layoutWithoutSearchContainer(rvContainer, showTabs);
             layoutWithoutSearchContainer(getSearchRecyclerView(), /* tabs= */ false);
+            if (mSearchBarAtBottom) {
+                layoutAboveSearchBar(rvContainer);
+                layoutAboveSearchBar(getSearchRecyclerView());
+            }
         } else if (isSearchBarFloating()) {
             alignParentTop(rvContainer, showTabs);
             alignParentTop(getSearchRecyclerView(), /* tabs= */ false);
@@ -875,7 +890,7 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         mAdditionalHeaderRows.forEach(row -> mHeader.onPluginConnected(row, mActivityContext));
 
         removeCustomRules(mHeader);
-        if (hideSearchBar) {
+        if (hideSearchBar || mSearchBarAtBottom) {
             layoutWithoutSearchContainer(mHeader, false /* includeTabsMargin */);
         } else if (isSearchBarFloating()) {
             alignParentTop(mHeader, false /* includeTabsMargin */);
@@ -895,7 +910,7 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
     @Override
     public void addChildrenForAccessibility(ArrayList<View> arrayList) {
         super.addChildrenForAccessibility(arrayList);
-        if (!Flags.floatingSearchBar()) {
+        if (!mSearchBarAtBottom && !Flags.floatingSearchBar()) {
             // Searchbox container is visually at the top of the all apps UI but it's present in
             // end of the children list.
             // We need to move the searchbox to the top in a11y tree for a11y services to read the
@@ -1073,6 +1088,17 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
 
     private boolean isAppDrawerSearchBarHidden() {
         return PreferenceCacheExtensionsKt.firstCached(pref2.getHideAppDrawerSearchBar());
+    }
+
+    /** Whether the drawer contains a bottom-aligned search field. */
+    public boolean isSearchBarAtBottom() {
+        return mSearchBarAtBottom;
+    }
+
+    private void layoutAboveSearchBar(View view) {
+        LayoutParams params = (LayoutParams) view.getLayoutParams();
+        params.removeRule(ALIGN_PARENT_BOTTOM);
+        params.addRule(ABOVE, R.id.search_container_all_apps);
     }
 
     private void layoutBelowSearchContainer(View v, boolean includeTabsMargin) {
@@ -1406,6 +1432,9 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
 
         if (!grid.isVerticalBarLayout() || FeatureFlags.enableResponsiveWorkspace()) {
             int topPadding = grid.allAppsPadding.top;
+            if (mSearchBarAtBottom) {
+                topPadding = Math.max(topPadding, insets.top);
+            }
             if (isSearchBarFloating() && !grid.shouldShowAllAppsOnSheet()) {
                 topPadding += getResources().getDimensionPixelSize(
                         R.dimen.all_apps_additional_top_padding_floating_search);
@@ -1432,6 +1461,16 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
     @Override
     public WindowInsets dispatchApplyWindowInsets(WindowInsets insets) {
         mNavBarScrimHeight = computeNavBarScrimHeight(insets);
+        if (mSearchBarAtBottom) {
+            int bottomInset = WindowInsetsCompat.toWindowInsetsCompat(insets, this).getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                            | WindowInsetsCompat.Type.ime()).bottom;
+            LayoutParams params = (LayoutParams) mSearchContainer.getLayoutParams();
+            if (params.bottomMargin != bottomInset) {
+                params.bottomMargin = bottomInset;
+                mSearchContainer.setLayoutParams(params);
+            }
+        }
         applyAdapterSideAndBottomPaddings(mActivityContext.getDeviceProfile());
         return super.dispatchApplyWindowInsets(insets);
     }
@@ -1471,7 +1510,8 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
     }
 
     private void applyAdapterSideAndBottomPaddings(DeviceProfile grid) {
-        int bottomPadding = Math.max(mInsets.bottom, mNavBarScrimHeight);
+        // With bottom search the list already ends above the inset search bar.
+        int bottomPadding = mSearchBarAtBottom ? 0 : Math.max(mInsets.bottom, mNavBarScrimHeight);
         mAH.forEach(adapterHolder -> {
             adapterHolder.mPadding.bottom = bottomPadding;
             adapterHolder.mPadding.left = grid.allAppsPadding.left;

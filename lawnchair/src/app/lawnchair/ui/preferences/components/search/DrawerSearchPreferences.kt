@@ -47,6 +47,10 @@ fun DrawerSearchPreference(
         modifier = modifier,
     ) {
         PreferenceGroup(heading = stringResource(R.string.general_label)) {
+            SwitchPreference(
+                adapter = prefs2.drawerSearchBarAtBottom.getAdapter(),
+                label = stringResource(R.string.drawer_search_bar_at_bottom),
+            )
             if (hiddenApps.isNotEmpty()) {
                 HiddenAppsInSearchPreference()
             }

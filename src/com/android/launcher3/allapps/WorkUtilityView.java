@@ -182,7 +182,10 @@ public class WorkUtilityView extends LinearLayout implements Insettable,
         if (lp != null) {
             int bottomMargin = getResources().getDimensionPixelSize(R.dimen.work_fab_margin_bottom);
             DeviceProfile dp = ActivityContext.lookupContext(getContext()).getDeviceProfile();
-            if (mActivityContext.getAppsView().isSearchBarFloating()) {
+            ActivityAllAppsContainerView<?> appsView = mActivityContext.getAppsView();
+            if (appsView.isSearchBarAtBottom()) {
+                bottomMargin += appsView.getSearchView().getLayoutParams().height;
+            } else if (appsView.isSearchBarFloating()) {
                 bottomMargin += dp.getHotseatProfile().getQsbHeight();
             }
 
@@ -239,7 +242,9 @@ public class WorkUtilityView extends LinearLayout implements Insettable,
     }
 
     void updateTranslationY() {
-        setTranslationY(-mImeInsets.bottom);
+        int bottomInset = mActivityContext.getAppsView().isSearchBarAtBottom()
+                ? Math.max(mInsets.bottom, mImeInsets.bottom) : mImeInsets.bottom;
+        setTranslationY(-bottomInset);
     }
 
     @Override
