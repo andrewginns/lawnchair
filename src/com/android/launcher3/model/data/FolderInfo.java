@@ -58,8 +58,17 @@ public class FolderInfo extends CollectionInfo {
     public static final int FLAG_MULTI_PAGE_ANIMATION = 0x00000004;
 
     public static final int FLAG_MANUAL_FOLDER_NAME = 0x00000008;
+    // Nova covers have a saved target independent of the folder's contents. Keep the
+    // original flag and payload when temporarily showing the ordinary folder preview.
     public static final int FLAG_APP_COVER = 0x00000020;
+    public static final int FLAG_APP_COVER_DISABLED = 0x00000040;
     public static final String EXTRA_COVER_LABEL = "app.lawnchair.folder.COVER_LABEL";
+
+    /**
+     * Lawnchair: Folder displays as its first app's icon and launches that app directly on tap;
+     * swiping up still opens the folder. See {@code app.lawnchair.folder.FolderCoverMode}.
+     */
+    public static final int FLAG_COVER_MODE = 0x00000010;
 
     /**
      * Different states of folder label.
@@ -241,7 +250,8 @@ public class FolderInfo extends CollectionInfo {
         super.copyFrom(info);
         if (info instanceof FolderInfo fi) {
             contents.addAll(fi.getContents());
-            options = (options & ~FLAG_APP_COVER) | (fi.options & FLAG_APP_COVER);
+            int coverFlags = FLAG_COVER_MODE | FLAG_APP_COVER | FLAG_APP_COVER_DISABLED;
+            options = (options & ~coverFlags) | (fi.options & coverFlags);
             coverIntent = fi.coverIntent;
             coverIcon = fi.coverIcon;
         }

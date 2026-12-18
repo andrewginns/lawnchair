@@ -21,6 +21,7 @@ import android.appwidget.AppWidgetManager.OPTION_APPWIDGET_SIZES
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import android.util.SizeF
 import com.android.launcher3.dagger.ApplicationContext
 import com.android.launcher3.util.Executors
@@ -40,18 +41,22 @@ open class WidgetSizeHandler @Inject constructor(@ApplicationContext private val
         spanY: Int,
     ) {
         Executors.UI_HELPER_EXECUTOR.execute {
-            val provider = info.provider ?: return@execute
-            val widgetManager = AppWidgetManager.getInstance(context)
-            val sizeOptions = WidgetSizes.getWidgetSizeOptions(context, provider, spanX, spanY)
-                ?: return@execute
-            val currentOptions = widgetManager.getAppWidgetOptions(widgetId)
-            if (sizeOptions.getWidgetSizeList() == currentOptions.getWidgetSizeList()) return@execute
+            try {
+                val provider = info.provider ?: return@execute
+                val widgetManager = AppWidgetManager.getInstance(context)
+                val sizeOptions = WidgetSizes.getWidgetSizeOptions(context, provider, spanX, spanY)
+                    ?: return@execute
+                val currentOptions = widgetManager.getAppWidgetOptions(widgetId)
+                if (sizeOptions.getWidgetSizeList() == currentOptions?.getWidgetSizeList()) return@execute
 
-            // A restored placeholder can have a widget ID before Android binds its provider.
-            // Android hasn't initialized the options for that ID yet.
-            if (widgetManager.getAppWidgetInfo(widgetId)?.provider != provider) return@execute
+                // Restored placeholders can have an ID before Android binds the provider.
+                if (widgetManager.getAppWidgetInfo(widgetId)?.provider != provider) return@execute
 
-            widgetManager.updateAppWidgetOptions(widgetId, sizeOptions)
+                widgetManager.updateAppWidgetOptions(widgetId, sizeOptions)
+            } catch (e: Exception) {
+                // The widget can disappear between checking the binding and updating its options.
+                Log.w("LC-WidgetSizeHandler", "Unable to update size for widget $widgetId", e)
+            }
         }
     }
 

@@ -19,10 +19,12 @@
 package com.android.launcher3.folder;
 
 import static com.android.launcher3.Flags.enableCursorHoverStates;
+import static com.android.launcher3.LauncherSettings.Favorites.DESKTOP_ICON_FLAG;
 import static com.android.launcher3.folder.ClippedFolderIconLayoutRule.ICON_OVERLAP_FACTOR;
 import static com.android.launcher3.folder.ClippedFolderIconLayoutRule.MAX_NUM_ITEMS_IN_PREVIEW;
 import static com.android.launcher3.folder.FolderGridOrganizer.createFolderGridOrganizer;
 import static com.android.launcher3.folder.PreviewItemManager.INITIAL_ITEM_ANIMATION_DURATION;
+import static com.android.launcher3.icons.BitmapInfo.FLAG_THEMED;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_FOLDER_AUTO_LABELED;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_FOLDER_AUTO_LABELING_SKIPPED_EMPTY_PRIMARY;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_FOLDER_AUTO_LABELING_SKIPPED_EMPTY_SUGGESTIONS;
@@ -42,19 +44,15 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
-import android.os.Bundle;
 import android.os.Looper;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.util.Property;
-import android.view.GestureDetector;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.ViewDebug;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
@@ -68,6 +66,7 @@ import com.android.launcher3.CheckLongPressHelper;
 import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.DropTarget.DragObject;
 import com.android.launcher3.Launcher;
+import com.android.launcher3.LauncherAppState;
 import com.android.launcher3.LauncherSettings;
 import com.android.launcher3.LauncherState;
 import com.android.launcher3.OnAlarmListener;
@@ -77,9 +76,11 @@ import com.android.launcher3.Utilities;
 import com.android.launcher3.Workspace;
 import com.android.launcher3.allapps.ActivityAllAppsContainerView;
 import com.android.launcher3.celllayout.CellLayoutLayoutParams;
+import com.android.launcher3.dot.DotInfo;
 import com.android.launcher3.dot.FolderDotInfo;
 import com.android.launcher3.dragndrop.BaseItemDragListener;
 import com.android.launcher3.dragndrop.DragLayer;
+import com.android.launcher3.dragndrop.DragOptions;
 import com.android.launcher3.dragndrop.DragView;
 import com.android.launcher3.dragndrop.DraggableView;
 import com.android.launcher3.icons.DotRenderer;
@@ -94,6 +95,7 @@ import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.model.data.WorkspaceItemFactory;
 import com.android.launcher3.model.data.WorkspaceItemInfo;
 import com.android.launcher3.util.MultiTranslateDelegate;
+import com.android.launcher3.util.Themes;
 import com.android.launcher3.util.Thunk;
 import com.android.launcher3.views.ActivityContext;
 import com.android.launcher3.views.FloatingIconViewCompanion;
@@ -102,6 +104,10 @@ import com.android.launcher3.widget.PendingAddShortcutInfo;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
+
+import app.lawnchair.folder.FolderCoverMode;
+import app.lawnchair.folder.FolderCoverModeGestureListener;
+import app.lawnchair.folder.FolderLongPress;
 
 /**
  * An icon that can appear on in the workspace representing an {@link Folder}.
@@ -115,9 +121,8 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
     public FolderInfo mInfo;
 
     private CheckLongPressHelper mLongPressHelper;
-    private Drawable mCoverIcon;
     private CharSequence mCoverLabel;
-    private GestureDetector mCoverSwipeDetector;
+    private FolderCoverModeGestureListener mCoverSwipeDetector;
     private boolean mCoverSwipeHasMultiplePointers;
 
     static final int DROP_IN_ANIMATION_DURATION = 400;
@@ -155,6 +160,10 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
     private Rect mTouchArea = new Rect();
 
     private float mScaleForReorderBounce = 1f;
+
+    // A native cover follows a preview item. Imported artwork has no corresponding child.
+    private WorkspaceItemInfo mCoverItem;
+    private Drawable mCoverDrawable;
 
     private static final Property<FolderIcon, Float> DOT_SCALE_PROPERTY
             = new Property<FolderIcon, Float>(Float.TYPE, "dotScale") {
@@ -227,6 +236,7 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         if (folderInfo.container == ItemInfo.NO_ID) {
             lp.topMargin = grid.getAllAppsProfile().getIconSizePx() + grid.getAllAppsProfile().getIconDrawablePaddingPx();
             icon.mBackground = new PreviewBackground(activity.getDragLayer().getContext());
+            icon.mPreviewLayoutRule.setCenterSingleItem(true);
         } else {
             lp.topMargin = grid.iconSizePx + grid.iconDrawablePaddingPx;
         }
@@ -237,15 +247,12 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         icon.mActivity = activity;
         icon.mDotRenderer = grid.mDotRendererWorkSpace;
 
-        icon.bindCover();
-        icon.updateCoverLabel(folderInfo.title);
-        icon.updateDotInfo();
-
         icon.setAccessibilityDelegate(activity.getAccessibilityDelegate());
 
         icon.mPreviewVerifier = createFolderGridOrganizer(activity.getDeviceProfile());
         icon.mPreviewVerifier.setFolderInfo(folderInfo);
         icon.updatePreviewItems(false);
+        icon.updateCoverMode();
 
         return icon;
     }
@@ -274,8 +281,9 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         return mFolder;
     }
 
-    private void bindCover() {
-        if (mInfo.coverIntent == null) return;
+    @Nullable
+    private Drawable loadImportedCover() {
+        Drawable icon = null;
         mCoverLabel = mInfo.coverIntent.getStringExtra(FolderInfo.EXTRA_COVER_LABEL);
         byte[] artwork = mInfo.coverIcon;
         if (artwork != null) {
@@ -285,32 +293,17 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
             if (options.outWidth > 0 && options.outHeight > 0
                     && options.outWidth <= 1024 && options.outHeight <= 1024) {
                 var bitmap = BitmapFactory.decodeByteArray(artwork, 0, artwork.length);
-                if (bitmap != null) mCoverIcon = new BitmapDrawable(getResources(), bitmap);
+                if (bitmap != null) icon = new BitmapDrawable(getResources(), bitmap);
             }
         }
-        if (mCoverIcon == null || mCoverLabel == null) {
+        if (icon == null || mCoverLabel == null) {
             LauncherActivityInfo activity = resolveCoverActivity();
             if (activity != null) {
-                if (mCoverIcon == null) mCoverIcon = activity.getBadgedIcon(0);
+                if (icon == null) icon = activity.getBadgedIcon(0);
                 if (mCoverLabel == null) mCoverLabel = activity.getLabel();
             }
         }
-
-        int distance = 2 * ViewConfiguration.get(getContext()).getScaledTouchSlop();
-        mCoverSwipeDetector = new GestureDetector(getContext(),
-                new GestureDetector.SimpleOnGestureListener() {
-                    @Override
-                    public boolean onDown(MotionEvent event) {
-                        return true;
-                    }
-
-                    @Override
-                    public boolean onFling(MotionEvent down, MotionEvent up, float vx, float vy) {
-                        if (down == null || mLongPressHelper.hasPerformedLongPress()) return false;
-                        float rise = down.getY() - up.getY();
-                        return rise >= distance && rise >= Math.abs(up.getX() - down.getX());
-                    }
-                });
+        return icon;
     }
 
     @Nullable
@@ -342,12 +335,11 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
     }
 
     public boolean canSwipeOpenCover() {
-        return mCoverSwipeDetector != null && mFolder != null && !mFolder.isDestroyed()
+        return mCoverSwipeDetector != null && mFolder != null && !mFolder.isOpen() && !mFolder.isDestroyed()
                 && mActivity instanceof Launcher launcher && launcher.isInState(LauncherState.NORMAL);
     }
 
-    public boolean launchCover(Launcher launcher) {
-        if (!canSwipeOpenCover()) return false;
+    public boolean launchImportedCover(Launcher launcher) {
         LauncherActivityInfo activity = resolveCoverActivity();
         if (activity == null) return false;
         WorkspaceItemInfo cover = new WorkspaceItemInfo();
@@ -363,21 +355,6 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         mFolder.animateOpen();
         StatsLogManager.newInstance(getContext()).logger().withItemInfo(mInfo).log(LAUNCHER_FOLDER_OPEN);
         return true;
-    }
-
-    @Override
-    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
-        super.onInitializeAccessibilityNodeInfo(info);
-        if (canSwipeOpenCover()) {
-            info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.action_open_cover_folder,
-                    getContext().getString(R.string.action_open_cover_folder)));
-        }
-    }
-
-    @Override
-    public boolean performAccessibilityAction(int action, Bundle arguments) {
-        if (action == R.id.action_open_cover_folder && canSwipeOpenCover()) return openFolder();
-        return super.performAccessibilityAction(action, arguments);
     }
 
     private void setFolder(Folder folder) {
@@ -615,14 +592,17 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         );
     }
 
-    /** Keep the notification dot up to date with the sum of all the content's dots. */
+    /**
+     * Keep the notification dot up to date with the sum of all the content's dots -- or, in
+     * cover mode, with just the cover item's own dot (see {@link #hasDot()}).
+     */
     public void updateDotInfo() {
-        boolean hadDot = mDotInfo.hasDot();
+        boolean hadDot = hasDot();
         mDotInfo.reset();
         for (ItemInfo si : mInfo.getContents()) {
             mDotInfo.addDotInfo(mActivity.getDotInfoForItem(si));
         }
-        boolean isDotted = mDotInfo.hasDot();
+        boolean isDotted = hasDot();
         float newDotScale = isDotted ? 1f : 0f;
         // Animate when a dot is first added or when it is removed.
         if ((hadDot ^ isDotted) && isShown()) {
@@ -670,7 +650,16 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         mDotScaleAnim.start();
     }
 
+    /**
+     * Lawnchair: In cover mode, reflects only the cover item's own notification dot (its
+     * uncovered app icon would otherwise show one, and a folder-aggregate dot on a
+     * single-app-looking icon would be confusing since that app itself may have no
+     * notifications). Otherwise, the folder's aggregate dot, as before.
+     */
     public boolean hasDot() {
+        if (mCoverDrawable != null && mCoverItem != null) {
+            return mActivity.getDotInfoForItem(mCoverItem) != null;
+        }
         return mDotInfo != null && mDotInfo.hasDot();
     }
 
@@ -701,6 +690,16 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         invalidate();
     }
 
+    /**
+     * Lawnchair: Starts a long-press action for this folder icon, mirroring
+     * {@link BubbleTextView#startLongPressAction()}: shows the folder's options popup and returns
+     * a pre-drag condition, so a plain long-press shows the popup (matching an app icon's
+     * long-press) while dragging past the threshold still starts a normal reorder.
+     */
+    public DragOptions.PreDragCondition startLongPressAction() {
+        return FolderLongPress.INSTANCE.startLongPressAction(this);
+    }
+
     public boolean getIconVisible() {
         return mBackgroundIsVisible;
     }
@@ -721,12 +720,11 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
 
         // The open/close animation still needs the ordinary preview geometry for a covered folder.
         mPreviewItemManager.recomputePreviewDrawingParams();
-        if (mCoverIcon != null && !mAnimating && !mBackground.drawingDelegated()) {
-            int size = mActivity.getDeviceProfile().iconSizePx;
-            int left = (getWidth() - size) / 2;
-            int top = getPaddingTop();
-            mCoverIcon.setBounds(left, top, left + size, top + size);
-            mCoverIcon.draw(canvas);
+        if (mCoverDrawable != null && (mCoverItem != null
+                || (!mAnimating && !mBackground.drawingDelegated()))) {
+            drawCoverIcon(canvas);
+            // An external target must not inherit the folder contents' notification dot.
+            if (mCoverItem != null) drawDot(canvas);
             return;
         }
 
@@ -746,7 +744,7 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
     }
 
     public void drawDot(Canvas canvas) {
-        if (!mForceHideDot && ((mDotInfo != null && mDotInfo.hasDot()) || mDotScale > 0)) {
+        if (!mForceHideDot && (hasDot() || mDotScale > 0)) {
             Rect iconBounds = mDotParams.iconBounds;
             // FolderIcon draws the icon to be top-aligned (with padding) & horizontally-centered
             int iconSize = mActivity.getDeviceProfile().iconSizePx;
@@ -755,13 +753,29 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
             iconBounds.top = getPaddingTop();
             iconBounds.bottom = iconBounds.top + iconSize;
 
-            float iconScale = (float) mBackground.previewSize / iconSize;
-            Utilities.scaleRectAboutCenter(iconBounds, iconScale);
+            // Lawnchair: in cover mode the icon is already drawn at natural size (see
+            // drawCoverIcon), so the badge shouldn't be scaled up to match the folder plate.
+            if (mCoverDrawable == null) {
+                float iconScale = (float) mBackground.previewSize / iconSize;
+                Utilities.scaleRectAboutCenter(iconBounds, iconScale);
+            }
 
             // If we are animating to the accepting state, animate the dot out.
             mDotParams.scale = Math.max(0, mDotScale - mBackground.getAcceptScaleProgress());
-            mDotParams.dotColor = mBackground.getDotColor();
-            mDotRenderer.draw(canvas, mDotParams);
+            // Lawnchair: in cover mode, badge with the cover app's own notification count --
+            // same as a normal app icon would -- instead of the folder's aggregate plain dot.
+            if (mCoverDrawable != null && mCoverItem != null) {
+                // The cover icon looks like a normal app icon, so its dot uses the same color
+                // source a normal app icon's dot does (see BubbleTextView#setNonPendingIcon),
+                // not the folder plate's dot color, which doesn't track the same preference.
+                mDotParams.dotColor = Themes.getAttrColor(getContext(), R.attr.notificationDotColor);
+                DotInfo coverDotInfo = mActivity.getDotInfoForItem(mCoverItem);
+                mDotRenderer.draw(canvas, mDotParams,
+                        coverDotInfo == null ? 0 : coverDotInfo.getNotificationCount());
+            } else {
+                mDotParams.dotColor = mBackground.getDotColor();
+                mDotRenderer.draw(canvas, mDotParams);
+            }
         }
     }
 
@@ -801,7 +815,8 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
 
     @Override
     protected boolean verifyDrawable(@NonNull Drawable who) {
-        return mPreviewItemManager.verifyDrawable(who) || super.verifyDrawable(who);
+        return mPreviewItemManager.verifyDrawable(who) || who == mCoverDrawable
+                || super.verifyDrawable(who);
     }
 
     private void updatePreviewItems(boolean animate) {
@@ -815,15 +830,83 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
      */
     public void updatePreviewItems(Predicate<ItemInfo> itemCheck) {
         mPreviewItemManager.updatePreviewItems(itemCheck);
+        if (mCoverItem != null && itemCheck.test(mCoverItem)) {
+            updateCoverMode();
+        }
     }
 
     public void onItemsChanged(boolean animate) {
         updatePreviewItems(false);
-        updateDotInfo();
-        updateCoverLabel(mInfo.title);
         updatePreviewItems(animate);
+        updateCoverMode();
         invalidate();
         requestLayout();
+    }
+
+    /**
+     * Lawnchair: Toggles cover mode for this folder and refreshes the icon accordingly.
+     */
+    public void toggleCoverMode() {
+        FolderCoverMode.INSTANCE.toggle(mInfo, mActivity.getModelWriter());
+        updateCoverMode();
+    }
+
+    /**
+     * Lawnchair: Refreshes cover-mode state -- the drawable shown in place of the folder preview,
+     * and the touch listener that opens the folder on a swipe up. Safe to call whenever the
+     * folder's cover-mode flag or contents may have changed.
+     */
+    public void updateCoverMode() {
+        boolean imported = mInfo.coverIntent != null && FolderCoverMode.INSTANCE.isEnabled(mInfo);
+        mCoverItem = FolderCoverMode.INSTANCE.getCoverItem(this);
+        if (imported) {
+            // Changing the contents of a folder does not change its independent artwork.
+            if (mCoverDrawable == null) setCoverDrawable(loadImportedCover());
+        } else {
+            mCoverLabel = null;
+            // Icon and theme changes can replace the bitmap on the same item.
+            setCoverDrawable(mCoverItem == null ? null : mCoverItem.newIcon(getContext(), FLAG_THEMED));
+        }
+        updateCoverLabel(mInfo.title);
+        if (mCoverItem != null
+                && mCoverItem.getMatchingLookupFlag().isVisuallyLessThan(DESKTOP_ICON_FLAG)) {
+            // Fetch a desktop-quality icon if the current bitmap is a placeholder or preview.
+            LauncherAppState.getInstance(getContext()).getIconCache().updateIconInBackground(
+                    newInfo -> {
+                        if (mCoverItem == newInfo) {
+                            setCoverDrawable(newInfo.newIcon(getContext(), FLAG_THEMED));
+                            invalidate();
+                        }
+                    }, mCoverItem, DESKTOP_ICON_FLAG);
+        }
+        if (imported || mCoverDrawable != null) {
+            if (mCoverSwipeDetector == null) {
+                mCoverSwipeDetector = new FolderCoverModeGestureListener(this);
+            }
+        } else {
+            mCoverSwipeDetector = null;
+        }
+        // Lawnchair: the dot shown in cover mode tracks the cover item, not the folder's
+        // aggregate, so it needs recomputing whenever cover mode or the cover item changes.
+        updateDotInfo();
+        invalidate();
+    }
+
+    private void setCoverDrawable(@Nullable Drawable drawable) {
+        if (mCoverDrawable != null) mCoverDrawable.setCallback(null);
+        mCoverDrawable = drawable;
+        if (drawable != null) drawable.setCallback(this);
+    }
+
+    /**
+     * Lawnchair: Draws the cover app's icon in place of the folder's grid preview.
+     */
+    private void drawCoverIcon(Canvas canvas) {
+        int iconSize = mActivity.getDeviceProfile().iconSizePx;
+        int left = (getWidth() - iconSize) / 2;
+        int top = getPaddingTop();
+        mCoverDrawable.setBounds(left, top, left + iconSize, top + iconSize);
+        mCoverDrawable.draw(canvas);
     }
 
     public void onTitleChanged(CharSequence title) {
@@ -845,7 +928,8 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
                 cancelCoverTouch(event);
             }
             if (mCoverSwipeHasMultiplePointers) return true;
-            if (mCoverSwipeDetector.onTouchEvent(event) && action == MotionEvent.ACTION_UP) {
+            if (mCoverSwipeDetector.onTouchEvent(event) && action == MotionEvent.ACTION_UP
+                    && !mLongPressHelper.hasPerformedLongPress()) {
                 cancelCoverTouch(event);
                 openFolder();
                 return true;
