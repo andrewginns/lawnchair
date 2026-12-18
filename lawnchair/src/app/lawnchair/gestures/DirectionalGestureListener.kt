@@ -32,8 +32,6 @@ abstract class DirectionalGestureListener(ctx: Context?) : OnTouchListener {
 
     inner class GestureListener : SimpleOnGestureListener() {
 
-        private fun shouldReactToSwipe(diff: Float, velocity: Float, distanceThreshold: Int = SWIPE_THRESHOLD): Boolean = abs(diff) > distanceThreshold && abs(velocity) > SWIPE_VELOCITY_THRESHOLD
-
         override fun onScroll(
             e1: MotionEvent?,
             e2: MotionEvent,
@@ -59,9 +57,11 @@ abstract class DirectionalGestureListener(ctx: Context?) : OnTouchListener {
             val diffY = e2.y - (e1?.y ?: 0f)
             val diffX = e2.x - (e1?.x ?: 0f)
             handledGesture = if (abs(diffY) >= abs(diffX)) {
-                val threshold = if (diffY > 0) swipeDownDistanceThreshold else SWIPE_THRESHOLD
-                shouldReactToSwipe(diffY, velocityY, threshold) &&
-                    if (diffY < 0) onSwipeTop(velocityY) else onSwipeDown(velocityY)
+                if (diffY < 0) {
+                    shouldReactToSwipeUp(-diffY, velocityY) && onSwipeTop(velocityY)
+                } else {
+                    shouldReactToSwipe(diffY, velocityY, swipeDownDistanceThreshold) && onSwipeDown(velocityY)
+                }
             } else {
                 shouldReactToSwipe(diffX, velocityX) &&
                     if (diffX > 0) onSwipeRight(velocityX) else onSwipeLeft(velocityX)
@@ -74,6 +74,10 @@ abstract class DirectionalGestureListener(ctx: Context?) : OnTouchListener {
     abstract fun onSwipeLeft(velocity: Float): Boolean
     abstract fun onSwipeTop(velocity: Float): Boolean
     abstract fun onSwipeDown(velocity: Float): Boolean
+
+    private fun shouldReactToSwipe(diff: Float, velocity: Float, distanceThreshold: Int = SWIPE_THRESHOLD): Boolean = abs(diff) > distanceThreshold && abs(velocity) > SWIPE_VELOCITY_THRESHOLD
+
+    protected open fun shouldReactToSwipeUp(distance: Float, velocity: Float): Boolean = shouldReactToSwipe(distance, velocity)
 
     protected open val swipeDownDistanceThreshold: Int get() = SWIPE_THRESHOLD
 
