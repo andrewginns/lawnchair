@@ -30,6 +30,7 @@ import android.view.MotionEvent;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.android.launcher3.dragndrop.DragLayer;
+import com.android.launcher3.folder.FolderIcon;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -103,6 +104,29 @@ public class IconGestureTouchTrackerTest {
             jitter.recycle();
             swipeUp.recycle();
             swipeDown.recycle();
+        }
+    }
+
+    @Test
+    public void coveredFolder_onlyClaimsUpwardMovementWhileEnabled() {
+        FolderIcon folder = mock(FolderIcon.class);
+        when(folder.canSwipeOpenCover()).thenReturn(true);
+        IconGestureTouchTracker tracker = new IconGestureTouchTracker(8);
+        MotionEvent down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 40, 40, 0);
+        MotionEvent move = MotionEvent.obtain(0, 20, MotionEvent.ACTION_MOVE, 40, 20, 0);
+        try {
+            tracker.onTouchDown(down, folder);
+            assertTrue(tracker.isMovingTowardConfiguredIconGesture(move));
+            move.setLocation(40, 60);
+            assertFalse(tracker.isMovingTowardConfiguredIconGesture(move));
+            move.setLocation(65, 20);
+            assertFalse(tracker.isMovingTowardConfiguredIconGesture(move));
+            when(folder.canSwipeOpenCover()).thenReturn(false);
+            move.setLocation(40, 20);
+            assertFalse(tracker.isMovingTowardConfiguredIconGesture(move));
+        } finally {
+            down.recycle();
+            move.recycle();
         }
     }
 

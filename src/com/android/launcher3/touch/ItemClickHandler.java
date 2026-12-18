@@ -74,6 +74,8 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
+import app.lawnchair.folder.FolderCoverMode;
+
 /**
  * Class for handling clicks on workspace and all-apps items
  */
@@ -100,7 +102,7 @@ public class ItemClickHandler {
             onClickAppShortcut(v, (WorkspaceItemInfo) tag, launcher);
         } else if (tag instanceof FolderInfo) {
             FolderIcon icon = (FolderIcon) v;
-            if (!icon.launchCover(launcher)) icon.openFolder();
+            if (!FolderCoverMode.INSTANCE.launchCoverApp(v, icon)) icon.openFolder();
         } else if (tag instanceof AppPairInfo) {
             onClickAppPairIcon(v);
         } else if (tag instanceof AppInfo) {
